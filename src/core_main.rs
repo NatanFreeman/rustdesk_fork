@@ -388,6 +388,29 @@ pub fn core_main() -> Option<Vec<String>> {
                 }
             }
             return None;
+        } else if args[0] == "--keygen" || args[0] == "--pubkey" || args[0] == "--host-pubkey" {
+            use hbb_common::keyauth;
+            let file = if args[0] == "--host-pubkey" {
+                keyauth::HOST_KEY_FILE
+            } else {
+                keyauth::VIEWER_KEY_FILE
+            };
+            let path = keyauth::config_file(file);
+            match keyauth::load_or_create_key(&path, args[0] != "--pubkey") {
+                Ok(Some(sk)) => println!(
+                    "{}",
+                    keyauth::format_public_key(&keyauth::public_of(&sk), &crate::common::hostname())
+                ),
+                Ok(None) => println!("No key at {}; run --keygen first", path.display()),
+                Err(e) => println!("Error: {e}"),
+            }
+            if args[0] == "--keygen" {
+                println!(
+                    "Add the line above to {} on the host to allow this viewer.",
+                    keyauth::AUTHORIZED_KEYS_FILE
+                );
+            }
+            return None;
         } else if args[0] == "--get-id" {
             println!("{}", crate::ipc::get_id());
             return None;

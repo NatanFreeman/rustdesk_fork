@@ -424,8 +424,26 @@ pub async fn create_tcp_connection(
         // empty PRS fails closed (R-S9). Note: the matching viewer must run the
         // CPace initiator (client.rs) — fork peers only, no downgrade (R-P11).
         let prs = Config::get_permanent_password_prs();
-        if prs.is_empty() {
-            bail!("Refusing connection: no permanent password set (R-S9)");
+        // Key auth: enabled when the host's authorized_keys lists at least one viewer key.
+        let authorized = hbb_common::keyauth::read_authorized_keys(&hbb_common::keyauth::config_file(
+            hbb_common::keyauth::AUTHORIZED_KEYS_FILE,
+        ));
+        let host_sk = if authorized.is_empty() {
+            None
+        } else {
+            match hbb_common::keyauth::load_or_create_key(
+                &hbb_common::keyauth::config_file(hbb_common::keyauth::HOST_KEY_FILE),
+                true,
+            ) {
+                Ok(k) => k,
+                Err(e) => {
+                    log::error!("key auth disabled: {e}");
+                    None
+                }
+            }
+        };
+        if prs.is_empty() && host_sk.is_none() {
+            bail!("Refusing connection: no permanent password or authorized key set (R-S9)");
         }
         // R-S10 / R-P14c: shed a source that has exceeded the online-guess rate
         // BEFORE the expensive scalar-mult — checked here, before run_responder.
@@ -436,8 +454,15 @@ pub async fn create_tcp_connection(
         let Some(fs) = stream.as_framed_tcp_mut() else {
             bail!("CPace handshake requires a TCP stream at the choke point");
         };
-        match hbb_common::cpace::run_responder(fs, &prs).await {
-            Ok(keys) => {
+        let key_auth = host_sk.as_ref().map(|sk| (sk, authorized.as_slice()));
+        match hbb_common::cpace::run_responder_any(fs, &prs, key_auth).await {
+            Ok((keys, auth)) => {
+                if let hbb_common::cpace::PeerAuth::Key(pk) = auth {
+                    log::info!(
+                        "{addr} authenticated by key {}",
+                        hbb_common::keyauth::format_public_key(&pk, "")
+                    );
+                }
                 fs.set_session_keys(keys);
             }
             Err(e) => {

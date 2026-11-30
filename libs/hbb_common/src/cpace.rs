@@ -47,14 +47,14 @@ const HANDSHAKE_STEP_TIMEOUT_MS: u64 = 18_000;
 const HANDSHAKE_FIRST_STEP_TIMEOUT_MS: u64 = 5_000;
 /// The pre-key frame cap (R-S7 / R-P14b). Each CPace step is ≤ ~120 B; this bounds
 /// the only attacker-reachable parser before keying.
-const MAX_CPACE_PACKET: usize = 4096;
+pub(crate) const MAX_CPACE_PACKET: usize = 4096;
 /// The post-key session frame ceiling (R-S7). Once the PAKE completes the cap is
 /// raised from the pre-auth 4 KiB to this sane ceiling — far below the variable-
 /// length header's 1 GiB max, well above the 128 KiB file block (`fs.rs`) and any
 /// realistic video keyframe. Leaving the cap at 4 KiB would reject every legit
 /// session frame; not raising it at all (the inherited `usize::MAX`) would
 /// re-open the ~1 GiB/connection pre-auth amplification this control closes.
-const MAX_SESSION_PACKET: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_SESSION_PACKET: usize = 32 * 1024 * 1024;
 
 /// A fail-closed handshake abort. Per **R-P14c**, only [`HandshakeError::Confirmation`]
 /// is an online password guess and may feed the per-source limiter (R-S10); every
@@ -73,13 +73,18 @@ pub enum HandshakeError {
     /// Bounded-read failure: per-step timeout, peer EOF, or an oversize frame
     /// (R-P14b). Does not feed the limiter.
     Io,
+    /// Key auth: the viewer key is not in the host's authorized_keys, or its signature is bad.
+    /// Treated like a failed password guess by the per-source limiter.
+    KeyRejected,
+    /// Key auth: the host key failed its signature or the viewer's known_hosts check.
+    HostKey,
 }
 
 impl HandshakeError {
     /// True only for [`HandshakeError::Confirmation`] (R-P14c).
     #[inline]
     pub fn is_password_guess(&self) -> bool {
-        matches!(self, HandshakeError::Confirmation)
+        matches!(self, HandshakeError::Confirmation | HandshakeError::KeyRejected)
     }
 }
 
@@ -199,7 +204,7 @@ fn from_step4(s: &Step4) -> Cpace {
 
 // ── framed I/O on the unkeyed stream ─────────────────────────────────────────
 
-async fn send_cpace(stream: &mut FramedStream, msg: Cpace) -> HResult<()> {
+pub(crate) async fn send_cpace(stream: &mut FramedStream, msg: Cpace) -> HResult<()> {
     // R-P14b / R-T1 (active-router threat model): bound the pre-key SEND with the same per-step
     // deadline `recv_cpace` already applies to reads, so the handshake is fully step-bounded in BOTH
     // directions. A passive peer cannot stall a send of a sub-buffer-sized CPace frame — but a
@@ -220,7 +225,7 @@ async fn send_cpace(stream: &mut FramedStream, msg: Cpace) -> HResult<()> {
 /// Read exactly one `Cpace` frame under the bounded-read deadline (R-P14b). A
 /// timeout, peer EOF, or oversize frame is [`HandshakeError::Io`]; a parse
 /// failure is [`HandshakeError::Protocol`] (a decode abort, not a guess, R-P14c).
-async fn recv_cpace(stream: &mut FramedStream, timeout_ms: u64) -> HResult<Cpace> {
+pub(crate) async fn recv_cpace(stream: &mut FramedStream, timeout_ms: u64) -> HResult<Cpace> {
     match stream.next_timeout(timeout_ms).await {
         Some(Ok(bytes)) => Cpace::parse_from_bytes(&bytes).map_err(|_| HandshakeError::Protocol),
         Some(Err(_)) => Err(HandshakeError::Io), // oversize / I/O error
@@ -276,6 +281,60 @@ pub async fn run_responder_with_transcript(
 
 /// Drive the initiator handshake and return only the keys — a convenience over
 /// [`run_initiator_with_transcript`] for callers that need no transcript.
+/// How a responder handshake authenticated the peer.
+pub enum PeerAuth {
+    Password,
+    Key(sodiumoxide::crypto::sign::PublicKey),
+}
+
+/// Responder that accepts either the CPace password handshake or key auth, chosen by the
+/// viewer's first frame. `password` may be empty when only key auth is configured; `key` is the
+/// host key plus the authorized viewer keys, or `None` when key auth is disabled.
+pub async fn run_responder_any(
+    stream: &mut FramedStream,
+    password: &str,
+    key: Option<(&sodiumoxide::crypto::sign::SecretKey, &[sodiumoxide::crypto::sign::PublicKey])>,
+) -> HResult<(DirectionalKeys, PeerAuth)> {
+    stream.set_max_packet_length(MAX_CPACE_PACKET);
+    let first = recv_cpace(stream, HANDSHAKE_FIRST_STEP_TIMEOUT_MS).await?;
+    match first.union {
+        Some(CpaceUnion::KeyStep1(s)) => {
+            let Some((sk, authorized)) = key else {
+                return Err(HandshakeError::KeyRejected);
+            };
+            let (keys, pk) = crate::keyauth::run_responder(stream, s, sk, authorized).await?;
+            Ok((keys, PeerAuth::Key(pk)))
+        }
+        Some(CpaceUnion::Step1(s)) => {
+            if password.is_empty() {
+                return Err(HandshakeError::Pake);
+            }
+            let step1 = to_step1(&s)?;
+            let keys = cpace_responder_after_step1(stream, password, step1).await?;
+            Ok((keys, PeerAuth::Password))
+        }
+        _ => Err(HandshakeError::Protocol),
+    }
+}
+
+async fn cpace_responder_after_step1(
+    stream: &mut FramedStream,
+    password: &str,
+    step1: Step1,
+) -> HResult<DirectionalKeys> {
+    let responder = Responder::new(password, CI_PORT)?;
+    let (responder, step2) = responder.recv_step1(&step1)?;
+    send_cpace(stream, from_step2(&step2)).await?;
+    let step3 = match recv_cpace(stream, HANDSHAKE_STEP_TIMEOUT_MS).await?.union {
+        Some(CpaceUnion::Step3(s)) => to_step3(&s)?,
+        _ => return Err(HandshakeError::Protocol),
+    };
+    let (keys, step4) = responder.recv_step3(&step3)?;
+    send_cpace(stream, from_step4(&step4)).await?;
+    stream.set_max_packet_length(MAX_SESSION_PACKET);
+    Ok(keys)
+}
+
 pub async fn run_initiator(stream: &mut FramedStream, password: &str) -> HResult<DirectionalKeys> {
     run_initiator_with_transcript(stream, password)
         .await

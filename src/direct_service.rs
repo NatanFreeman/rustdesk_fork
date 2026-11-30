@@ -58,6 +58,15 @@ pub fn request_direct_listener_rebuild(reason: &str) {
 /// first, so it lives at the bind site rather than here.
 // R-A4 is UNCONDITIONAL (R-R2b): every shipped binary refuses to listen unless the
 // pinned policy + the one-TCP/zero-UDP surface verify — never behind a feature flag.
+/// A host can authenticate peers if it has a permanent password or at least one authorized key.
+fn has_credential() -> bool {
+    !Config::get_permanent_password_prs().is_empty()
+        || !hbb_common::keyauth::read_authorized_keys(&hbb_common::keyauth::config_file(
+            hbb_common::keyauth::AUTHORIZED_KEYS_FILE,
+        ))
+        .is_empty()
+}
+
 fn assert_startup_invariants() {
     let mut ok = true;
     if Config::get_option(hbb_common::config::keys::OPTION_VERIFICATION_METHOD)
@@ -70,8 +79,8 @@ fn assert_startup_invariants() {
         log::error!("R-A4: approve-mode is not pinned to password");
         ok = false;
     }
-    if Config::get_permanent_password_prs().is_empty() {
-        log::error!("R-A4/R-S9: no permanent password is set — refusing to listen");
+    if !has_credential() {
+        log::error!("R-A4/R-S9: no permanent password or authorized key is set — refusing to listen");
         ok = false;
     }
     // R-X12: the capture+input backend is compile-pinned to X11 (is_x11() == true). Assert it at
@@ -317,7 +326,7 @@ async fn direct_server(server: ServerPtr) {
         // assert_socket_surface. The per-connection gate (server.rs, R-S9) already refuses every
         // connection in this window, so the socket is never an access path; this just makes the socket
         // itself track the credential (defense in depth over an already-safe state).
-        if Config::get_permanent_password_prs().is_empty() {
+        if !has_credential() {
             if listener.is_some() {
                 log::warn!(
                     "R-S9: permanent password cleared at runtime — dropping the direct listener until one is set again"

@@ -105,6 +105,33 @@ the CPace-keyed, per-direction-keyed, AEAD-sealed channel.
 
 ---
 
+## 4a. Key-based login (SSH-style, optional)
+
+Instead of (or alongside) the password, a viewer can authenticate with an Ed25519 key, like SSH.
+
+1. On the **viewer**, create its key and print the public line:
+   ```sh
+   rustdesk --keygen        # creates <config dir>/id_ed25519 (0600); prints "ssh-ed25519 AAAA… host"
+   rustdesk --pubkey        # prints it again later
+   ```
+2. On the **host**, append that line to `authorized_keys` in the config dir of the user running
+   `--server` (on Linux `~/.config/rustdesk/authorized_keys`). One key per line, OpenSSH
+   `ssh-ed25519` format; `#` comments allowed. The host creates its own `host_ed25519` key on first use;
+   `rustdesk --host-pubkey` prints it.
+3. Connect as usual. The viewer tries its key first; if the host does not authorize it, it falls back
+   to the password prompt.
+
+The viewer pins the host's key in `known_hosts` on the first connect (trust on first use). If that host
+later presents a different key, the connection is refused with a **HOST KEY MISMATCH** error; delete the
+host's line from `known_hosts` only if you know the host was reinstalled.
+
+With at least one authorized key the host listens even with no password set, making it **key-only**.
+A rejected key counts toward the same per-source rate limit as a wrong password.
+
+Protocol: the viewer sends its identity key and an ephemeral X25519 key, and the host replies with its
+own. Each side signs the full transcript with its Ed25519 key. The session keys are derived from the
+ephemeral exchange plus the transcript, so the connection has forward secrecy.
+
 ## 5. Harden the host itself
 
 The fork's own surface is minimal (one authenticated TCP port, fail-closed). On a

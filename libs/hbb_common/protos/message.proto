@@ -736,12 +736,36 @@ message CpaceStep3 {
 message CpaceStep4 {
   bytes tb = 1; // responder key-confirmation tag, HMAC-SHA512 (64B) (R-P3)
 }
+// Key-based authentication (SSH-style alternative to the CPace password handshake).
+// Each side has a static Ed25519 identity key; an ephemeral X25519 exchange keys the stream.
+// Both sides sign the full transcript, binding the identities to the ephemeral keys.
+message KeyAuthStep1 {
+  bytes viewer_pk = 1; // viewer static Ed25519 public key (32B)
+  bytes epk = 2;       // viewer ephemeral X25519 public key (32B)
+  bytes nonce = 3;     // 32B fresh random
+}
+message KeyAuthStep2 {
+  bytes host_pk = 1;   // host static Ed25519 public key (32B)
+  bytes epk = 2;       // host ephemeral X25519 public key (32B)
+  bytes nonce = 3;     // 32B fresh random
+  bytes sig = 4;       // host Ed25519 signature over the transcript (64B)
+}
+message KeyAuthStep3 {
+  bytes sig = 1;       // viewer Ed25519 signature over the transcript (64B)
+}
+message KeyAuthStep4 {
+  bool ok = 1;         // host accepted the viewer key
+}
 message Cpace {
   oneof union {
     CpaceStep1 step1 = 1;
     CpaceStep2 step2 = 2;
     CpaceStep3 step3 = 3;
     CpaceStep4 step4 = 4;
+    KeyAuthStep1 key_step1 = 5;
+    KeyAuthStep2 key_step2 = 6;
+    KeyAuthStep3 key_step3 = 7;
+    KeyAuthStep4 key_step4 = 8;
   }
 }
 

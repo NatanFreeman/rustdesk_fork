@@ -256,6 +256,30 @@ impl Client {
             bail!("Direct-IP only: '{peer}' is not a direct address (use an IP or host:port)");
         };
 
+        // Key auth first when this viewer has an identity key; fall back to the password on rejection.
+        if let Ok(Some(viewer_sk)) = hbb_common::keyauth::load_or_create_key(
+            &hbb_common::keyauth::config_file(hbb_common::keyauth::VIEWER_KEY_FILE),
+            false,
+        ) {
+            match Self::key_initiator_pubkey(peer, &viewer_sk, &mut stream).await {
+                Ok(()) => {
+                    if !stream.is_secured() {
+                        bail!("R-A1: key auth produced an unkeyed stream (fail-closed)");
+                    }
+                    return Ok(((stream, true, "TCP"), (0, "".to_owned()), false));
+                }
+                Err(hbb_common::cpace::HandshakeError::KeyRejected) => {
+                    log::info!("{peer} did not accept this viewer's key; falling back to password");
+                    stream = Self::reconnect_direct(peer).await?;
+                }
+                Err(hbb_common::cpace::HandshakeError::HostKey) => bail!(
+                    "HOST KEY MISMATCH for {peer}: the box presented a different key than the one in known_hosts. This may be a man-in-the-middle attack. If the box was legitimately reinstalled, remove its line from {}.",
+                    hbb_common::keyauth::config_file(hbb_common::keyauth::KNOWN_HOSTS_FILE).display()
+                ),
+                Err(e) => bail!("Key authentication failed ({e:?}); fail-closed"),
+            }
+        }
+
         // R-S13 / R-P14 (initiator): key the connection with the single mandatory CPace handshake
         // BEFORE `_start` returns it. The message-loop handoff is no longer a second-phase keying
         // promise; it receives only a keyed stream. The PRS is the live R-S16 viewer twin
@@ -299,6 +323,49 @@ impl Client {
             bail!("R-A1: _start produced an unkeyed direct stream (initiator, fail-closed)");
         }
         Ok(((stream, true, "TCP"), (0, "".to_owned()), false))
+    }
+
+    async fn reconnect_direct(peer: &str) -> ResultType<Stream> {
+        if hbb_common::is_ip_str(peer) {
+            connect_tcp_local(check_port(peer, DIRECT_PORT), None, CONNECT_TIMEOUT).await
+        } else {
+            connect_tcp_local(peer, None, CONNECT_TIMEOUT).await
+        }
+    }
+
+    /// Key-based keying: proves the viewer's identity key and pins the host key in known_hosts
+    /// (trust on first use, like SSH).
+    async fn key_initiator_pubkey(
+        peer: &str,
+        viewer_sk: &hbb_common::sodiumoxide::crypto::sign::SecretKey,
+        conn: &mut Stream,
+    ) -> Result<(), hbb_common::cpace::HandshakeError> {
+        use hbb_common::keyauth::{self, HostCheck};
+        let Some(fs) = conn.as_framed_tcp_mut() else {
+            return Err(hbb_common::cpace::HandshakeError::Io);
+        };
+        let host = peer.to_string();
+        let known = keyauth::config_file(keyauth::KNOWN_HOSTS_FILE);
+        let mut new_host = None;
+        let keys = keyauth::run_initiator(fs, viewer_sk, |pk| {
+            match keyauth::check_known_host(&known, &host, pk) {
+                HostCheck::Known => true,
+                HostCheck::New => {
+                    new_host = Some(*pk);
+                    true
+                }
+                HostCheck::Mismatch => false,
+            }
+        })
+        .await?;
+        if let Some(pk) = new_host {
+            log::info!("pinning new host key for {host}");
+            if let Err(e) = keyauth::add_known_host(&known, &host, &pk) {
+                log::error!("could not record host key for {host}: {e}");
+            }
+        }
+        conn.set_session_keys(keys);
+        Ok(())
     }
 
     /// R-S13 / R-P14 / R-P1 — the viewer (initiator) keying choke point: the mirror of the
