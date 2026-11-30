@@ -1036,8 +1036,8 @@ extern "C" fn handle_open_urls(
 ) {
     use cocoa::foundation::{NSArray, NSString, NSURL};
     unsafe {
-        for i in 0..urls.count() {
-            let s = urls.objectAtIndex(i).absoluteString().UTF8String();
+        for i in 0..NSArray::count(urls) {
+            let s = NSArray::objectAtIndex(urls, i).absoluteString().UTF8String();
             if s.is_null() {
                 continue;
             }
