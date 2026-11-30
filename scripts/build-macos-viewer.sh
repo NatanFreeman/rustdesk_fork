@@ -10,7 +10,7 @@ mkdir -p "$WORK"; cd "$WORK"
 xcode-select -p >/dev/null || { echo "Install Xcode, then run: xcode-select --install"; exit 1; }
 command -v brew >/dev/null || /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 eval "$(/opt/homebrew/bin/brew shellenv 2>/dev/null || /usr/local/bin/brew shellenv)"
-brew install -q nasm yasm cmake pkg-config llvm@15 cocoapods create-dmg git
+brew install -q nasm yasm cmake pkg-config llvm@15 cocoapods create-dmg git </dev/null
 
 command -v rustup >/dev/null || curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
 source "$HOME/.cargo/env"
