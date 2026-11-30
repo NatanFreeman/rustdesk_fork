@@ -137,3 +137,20 @@ fn openssh_line_round_trip_and_known_hosts() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn old_password_only_host_rejects_key_so_viewer_can_fall_back() {
+    let (_, vsk) = sign::gen_keypair();
+    let (mut si, mut sr) = loopback_pair().await;
+    let (ri, rr) = tokio::join!(
+        keyauth::run_initiator(&mut si, &vsk, |_| true),
+        async {
+            let r = hbb_common::cpace::run_responder(&mut sr, "pw").await;
+            drop(sr);
+            r
+        }
+    );
+    assert_eq!(rr.err(), Some(HandshakeError::Protocol));
+    assert!(!HandshakeError::Protocol.is_password_guess());
+    assert_eq!(ri.err(), Some(HandshakeError::KeyRejected));
+}
