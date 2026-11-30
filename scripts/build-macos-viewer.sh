@@ -45,6 +45,10 @@ LLVM=$(brew --prefix llvm@15)
 flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs \
   --dart-output ./flutter/lib/generated_bridge.dart \
   --c-output ./flutter/macos/Runner/bridge_generated.h --llvm-path "$LLVM"
+# The fork's Rust-side `Dart_Handle` alias (src/flutter_ffi.rs) leaks into the C header and clashes
+# with the real typedef; drop the duplicate.
+sed -i '' '/^typedef const void \*Dart_Handle;$/d' ./flutter/macos/Runner/bridge_generated.h
+grep -c 'Dart_Handle;' ./flutter/macos/Runner/bridge_generated.h
 
 MACOSX_DEPLOYMENT_TARGET=10.14 python3 ./build.py --flutter
 
