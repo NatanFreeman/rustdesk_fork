@@ -241,6 +241,9 @@ impl Client {
         // to-do: remember the port for each peer, so that we can retry easier
         let mut stream = if hbb_common::is_ip_str(peer) {
             connect_tcp_local(check_port(peer, DIRECT_PORT), None, CONNECT_TIMEOUT).await?
+        } else if hbb_common::wstunnel::is_tunnel_addr(peer) {
+            // <domain>:443 goes through the Cloudflare tunnel (WebSocket over TLS).
+            Stream::Tcp(hbb_common::wstunnel::connect(peer, CONNECT_TIMEOUT).await?)
         } else if hbb_common::is_domain_port_str(peer) {
             // Allow connect to {domain}:{port}
             connect_tcp_local(peer, None, CONNECT_TIMEOUT).await?
@@ -328,6 +331,8 @@ impl Client {
     async fn reconnect_direct(peer: &str) -> ResultType<Stream> {
         if hbb_common::is_ip_str(peer) {
             connect_tcp_local(check_port(peer, DIRECT_PORT), None, CONNECT_TIMEOUT).await
+        } else if hbb_common::wstunnel::is_tunnel_addr(peer) {
+            Ok(Stream::Tcp(hbb_common::wstunnel::connect(peer, CONNECT_TIMEOUT).await?))
         } else {
             connect_tcp_local(peer, None, CONNECT_TIMEOUT).await
         }
