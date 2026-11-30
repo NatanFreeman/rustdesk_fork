@@ -1025,3 +1025,35 @@ fn get_bundle_id() -> Option<String> {
         Some(bundle_id_str)
     }
 }
+
+// Callbacks required by the tao app delegate (restored after the Sciter delegate was removed).
+#[no_mangle]
+extern "C" fn handle_open_urls(
+    _self: &objc::runtime::Object,
+    _cmd: objc::runtime::Sel,
+    _: cocoa::base::id,
+    urls: cocoa::base::id,
+) {
+    use cocoa::foundation::{NSArray, NSString, NSURL};
+    unsafe {
+        for i in 0..urls.count() {
+            let s = urls.objectAtIndex(i).absoluteString().UTF8String();
+            if s.is_null() {
+                continue;
+            }
+            let url = std::ffi::CStr::from_ptr(s).to_string_lossy().into_owned();
+            std::thread::spawn(move || crate::handle_url_scheme(url));
+        }
+    }
+}
+
+#[no_mangle]
+extern "C" fn service_should_handle_reopen(
+    _obj: &objc::runtime::Object,
+    _sel: objc::runtime::Sel,
+    _sender: cocoa::base::id,
+    _has_visible_windows: objc::runtime::BOOL,
+) -> objc::runtime::BOOL {
+    std::thread::spawn(|| crate::handle_url_scheme(String::new()));
+    objc::runtime::NO
+}
