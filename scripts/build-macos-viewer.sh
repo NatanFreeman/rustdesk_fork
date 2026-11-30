@@ -18,7 +18,7 @@ source "$HOME/.cargo/env"
 [ -d "$REPO" ] || git clone -b keyauth https://github.com/NatanFreeman/rustdesk_fork "$REPO"
 cd "$REPO"; git fetch -q origin keyauth; git checkout -q keyauth; git reset -q --hard origin/keyauth
 # The repo pins 1.75 (for 32-bit Sciter); upstream builds macOS with 1.81.
-rustup toolchain install 1.81 --profile minimal
+rustup toolchain install 1.81 --profile minimal --component rustfmt
 rustup override set 1.81
 
 if [ ! -x "$WORK/flutter/bin/flutter" ]; then
@@ -42,7 +42,7 @@ flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs \
   --dart-output ./flutter/lib/generated_bridge.dart \
   --c-output ./flutter/macos/Runner/bridge_generated.h --llvm-path "$LLVM"
 
-MACOSX_DEPLOYMENT_TARGET=10.14 python3 ./build.py --flutter --skip-portable-pack
+MACOSX_DEPLOYMENT_TARGET=10.14 python3 ./build.py --flutter
 
 APP="flutter/build/macos/Build/Products/Release/RustDesk.app"
 [ -d "$APP" ] || { echo "Build finished but $APP is missing"; exit 1; }
