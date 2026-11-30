@@ -57,6 +57,9 @@ SystemCallArchitectures=native
 # never needs.
 SystemCallFilter=@system-service
 SystemCallFilter=~@mount @reboot @swap
+# Fail blocked calls with EPERM instead of SIGSYS-killing the service (the clipboard FUSE mount
+# runs on every session and must degrade, not crash the server).
+SystemCallErrorNumber=EPERM
 # MemoryDenyWriteExecute (W^X for the root service): block any runtime W+X mmap/mprotect
 # — the classic code-injection primitive a memory-corruption bug would reach for. R-D3a
 # gated this on validating the JIT-free software codec path maps no W+X. VALIDATED:
