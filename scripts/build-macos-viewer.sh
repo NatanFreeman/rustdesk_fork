@@ -9,7 +9,7 @@ mkdir -p "$WORK"; cd "$WORK"
 
 xcode-select -p >/dev/null || { echo "Install Xcode, then run: xcode-select --install"; exit 1; }
 # Flutter 3.24's macOS AOT snapshotter is x86_64-only; Apple Silicon needs Rosetta.
-if [ "$(uname -m)" = arm64 ] && ! /usr/bin/pgrep -q oahd; then
+if [ "$(uname -m)" = arm64 ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
   sudo softwareupdate --install-rosetta --agree-to-license
 fi
 command -v brew >/dev/null || /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
